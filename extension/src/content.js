@@ -212,6 +212,15 @@
       cursor: move; user-select: none; touch-action: none;
     }
     .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+    .icon-btn {
+      all: unset; box-sizing: border-box; flex-shrink: 0;
+      width: 26px; height: 26px; border-radius: 50%;
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; color: #5f6368;
+    }
+    .icon-btn:hover { background: #dadce0; color: #202124; }
+    .icon-btn.copied { color: #188038; }
+    .icon-btn svg { width: 14px; height: 14px; }
     .open {
       color: #1a73e8; text-decoration: none; white-space: nowrap; cursor: pointer;
       padding: 4px 6px; border-radius: 6px;
@@ -223,18 +232,27 @@
       font-size: 18px; line-height: 1; cursor: pointer; color: #5f6368;
     }
     .close:hover { background: #dadce0; }
-    .close:focus-visible, .open:focus-visible { outline: 2px solid #1a73e8; }
+    .close:focus-visible, .open:focus-visible, .icon-btn:focus-visible { outline: 2px solid #1a73e8; }
     iframe { flex: 1; width: 100%; border: 0; background: #e5e3df; }
     .panel.dragging iframe { pointer-events: none; }
     @media (prefers-color-scheme: dark) {
       .panel { background: #202124; color: #e8eaed; border-color: rgba(255,255,255,.2); }
       .header { background: #292a2d; border-bottom-color: #3c4043; }
       .open { color: #8ab4f8; } .open:hover { background: #3c4043; }
+      .icon-btn { color: #9aa0a6; } .icon-btn:hover { background: #3c4043; color: #e8eaed; }
+      .icon-btn.copied { color: #81c995; }
       .close { color: #9aa0a6; } .close:hover { background: #3c4043; }
     }
   `;
 
-  let ui = null; // { host, panel, title, open, frame, address, source }
+  const COPY_SVG =
+    '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+    '<path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>';
+  const CHECK_SVG =
+    '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+    '<path fill="currentColor" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
+
+  let ui = null; // { host, panel, title, copy, open, frame, address, source, copyTimer }
 
   function mapsUrl(address) {
     return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(address);
@@ -263,6 +281,12 @@
     header.className = "header";
     const title = document.createElement("span");
     title.className = "title";
+    const copy = document.createElement("button");
+    copy.className = "icon-btn";
+    copy.type = "button";
+    copy.title = "Copy address";
+    copy.setAttribute("aria-label", "Copy address");
+    copy.innerHTML = COPY_SVG;
     const open = document.createElement("a");
     open.className = "open";
     open.target = "_blank";
@@ -274,7 +298,7 @@
     close.title = "Close (Esc)";
     close.setAttribute("aria-label", "Close map preview");
     close.textContent = "×";
-    header.append(title, open, close);
+    header.append(title, copy, open, close);
 
     const frame = document.createElement("iframe");
     frame.title = "Google Maps preview";
@@ -286,11 +310,64 @@
     root.append(style, panel);
     document.documentElement.append(host);
 
+    copy.addEventListener("click", () => copyAddress());
     close.addEventListener("click", closePreview);
     enableDragging(header, panel);
 
-    ui = { host, panel, title, open, frame, address: null, source: null };
+    ui = { host, panel, title, copy, open, frame, address: null, source: null, copyTimer: null };
     return ui;
+  }
+
+  function copyViaTextarea(text) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;left:-9999px;top:0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    if (!ok) throw new Error("execCommand copy failed");
+  }
+
+  async function copyAddress() {
+    if (!ui || !ui.address) return;
+    const text = ui.address;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        copyViaTextarea(text);
+      }
+      showCopied();
+    } catch (_) {
+      try {
+        copyViaTextarea(text);
+        showCopied();
+      } catch (_) {
+        ui.copy.title = "Could not copy";
+        window.setTimeout(() => {
+          if (ui) ui.copy.title = "Copy address";
+        }, 1500);
+      }
+    }
+  }
+
+  function showCopied() {
+    if (!ui) return;
+    if (ui.copyTimer) clearTimeout(ui.copyTimer);
+    ui.copy.classList.add("copied");
+    ui.copy.innerHTML = CHECK_SVG;
+    ui.copy.title = "Copied!";
+    ui.copy.setAttribute("aria-label", "Address copied");
+    ui.copyTimer = setTimeout(() => {
+      if (!ui) return;
+      ui.copy.classList.remove("copied");
+      ui.copy.innerHTML = COPY_SVG;
+      ui.copy.title = "Copy address";
+      ui.copy.setAttribute("aria-label", "Copy address");
+      ui.copyTimer = null;
+    }, 1500);
   }
 
   function enableDragging(handle, panel) {
@@ -370,6 +447,14 @@
     ui.frame.removeAttribute("src"); // stop the map and free memory
     ui.address = null;
     ui.source = null;
+    if (ui.copyTimer) {
+      clearTimeout(ui.copyTimer);
+      ui.copyTimer = null;
+      ui.copy.classList.remove("copied");
+      ui.copy.innerHTML = COPY_SVG;
+      ui.copy.title = "Copy address";
+      ui.copy.setAttribute("aria-label", "Copy address");
+    }
     document.removeEventListener("keydown", onKeyDown, true);
     document.removeEventListener("pointerdown", onOutsidePointerDown, true);
   }
