@@ -10,6 +10,8 @@ Chrome extension (Manifest V3) that puts a small pin button after every address 
 
 Esc, the close button, or clicking elsewhere on the page closes the preview. "Open in Maps" opens the same address on google.com/maps in a new tab.
 
+Click the extension icon for a **Multiple previews** toggle. When it is on, each address can keep its own panel open; clicking an address that already has a panel highlights that panel instead of replacing it. When the toggle is off, behaviour stays single-panel (new address replaces the current one; outside click closes it).
+
 ## Layout
 
 ```

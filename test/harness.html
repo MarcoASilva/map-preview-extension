@@ -28,8 +28,41 @@
     <div id="dynamic"></div>
     <button onclick="document.getElementById('dynamic').insertAdjacentHTML('beforeend','<p>Added later: 350 Fifth Ave, New York, NY 10118</p>')">Add dynamic content</button>
 
+    <p style="margin-top:2rem">
+      <label>
+        <input id="multiToggle" type="checkbox" />
+        Multiple previews (harness)
+      </label>
+    </p>
     <script>
-      window.chrome = { runtime: { getURL: (p) => "/extension/" + p } };
+      const store = { multiPreview: false };
+      const listeners = [];
+      window.chrome = {
+        runtime: {
+          getURL: (p) => "/extension/" + p,
+          lastError: null,
+        },
+        storage: {
+          sync: {
+            get(defaults, cb) { cb({ ...defaults, ...store }); },
+            set(values, cb) {
+              const changes = {};
+              for (const [k, v] of Object.entries(values)) {
+                changes[k] = { oldValue: store[k], newValue: v };
+                store[k] = v;
+              }
+              listeners.forEach((fn) => fn(changes, "sync"));
+              if (cb) cb();
+            },
+          },
+          onChanged: {
+            addListener(fn) { listeners.push(fn); },
+          },
+        },
+      };
+      document.getElementById("multiToggle").addEventListener("change", (e) => {
+        chrome.storage.sync.set({ multiPreview: e.target.checked });
+      });
     </script>
     <script src="../extension/src/detector.js"></script>
     <script src="../extension/src/content.js"></script>

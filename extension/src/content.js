@@ -189,12 +189,12 @@
     if (pending.size) schedule();
   });
 
-  // ---- preview panel ------------------------------------------------------
+  // ---- preview panels -----------------------------------------------------
 
   const PANEL_CSS = `
     :host { all: initial; }
     .panel {
-      position: fixed; z-index: 2147483647;
+      position: fixed; z-index: 2147483646;
       display: flex; flex-direction: column;
       width: min(460px, calc(100vw - 16px)); height: min(360px, calc(100vh - 16px));
       min-width: 260px; min-height: 200px;
@@ -203,8 +203,16 @@
       border: 1px solid rgba(0,0,0,.2); border-radius: 10px;
       box-shadow: 0 8px 30px rgba(0,0,0,.35);
       font: 13px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      transition: box-shadow .15s ease;
     }
-    .panel[hidden] { display: none; }
+    .panel.highlight {
+      box-shadow: 0 0 0 3px #1a73e8, 0 8px 30px rgba(0,0,0,.4);
+      animation: mp-pulse .7s ease;
+    }
+    @keyframes mp-pulse {
+      0%, 100% { box-shadow: 0 0 0 3px #1a73e8, 0 8px 30px rgba(0,0,0,.4); }
+      50% { box-shadow: 0 0 0 7px rgba(26,115,232,.4), 0 8px 30px rgba(0,0,0,.4); }
+    }
     .header {
       display: flex; align-items: center; gap: 8px;
       padding: 6px 8px 6px 12px;
@@ -237,6 +245,11 @@
     .panel.dragging iframe { pointer-events: none; }
     @media (prefers-color-scheme: dark) {
       .panel { background: #202124; color: #e8eaed; border-color: rgba(255,255,255,.2); }
+      .panel.highlight { box-shadow: 0 0 0 3px #8ab4f8, 0 8px 30px rgba(0,0,0,.55); }
+      @keyframes mp-pulse {
+        0%, 100% { box-shadow: 0 0 0 3px #8ab4f8, 0 8px 30px rgba(0,0,0,.55); }
+        50% { box-shadow: 0 0 0 7px rgba(138,180,248,.45), 0 8px 30px rgba(0,0,0,.55); }
+      }
       .header { background: #292a2d; border-bottom-color: #3c4043; }
       .open { color: #8ab4f8; } .open:hover { background: #3c4043; }
       .icon-btn { color: #9aa0a6; } .icon-btn:hover { background: #3c4043; color: #e8eaed; }
@@ -252,7 +265,14 @@
     '<svg viewBox="0 0 24 24" aria-hidden="true">' +
     '<path fill="currentColor" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
 
-  let ui = null; // { host, panel, title, copy, open, frame, address, source, copyTimer }
+  const STORAGE_KEY = "multiPreview";
+  /** @type {Map<string, object>} address -> panel state */
+  const panels = new Map();
+  let multiPreview = false;
+  let activePanel = null;
+  let zCounter = 2147483640;
+  let openCount = 0;
+  let globalListenersOn = false;
 
   function mapsUrl(address) {
     return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(address);
@@ -263,9 +283,29 @@
     return chrome.runtime.getURL("preview/preview.html") + "?" + params;
   }
 
-  function ensureUi() {
-    if (ui && ui.host.isConnected) return ui;
+  function loadSettings() {
+    try {
+      chrome.storage.sync.get({ [STORAGE_KEY]: false }, (result) => {
+        if (chrome.runtime.lastError) return;
+        multiPreview = !!result[STORAGE_KEY];
+      });
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== "sync" || !changes[STORAGE_KEY]) return;
+        multiPreview = !!changes[STORAGE_KEY].newValue;
+        // Turning multi off: collapse to a single preview (keep the active one).
+        if (!multiPreview && panels.size > 1) {
+          const keep = activePanel && panels.get(activePanel.address);
+          for (const panel of [...panels.values()]) {
+            if (panel !== keep) closePanel(panel);
+          }
+        }
+      });
+    } catch (_) {
+      /* chrome.storage may be missing in the local harness */
+    }
+  }
 
+  function createPanel(address) {
     const host = document.createElement(HOST_TAG);
     const root = host.attachShadow({ mode: "closed" });
     const style = document.createElement("style");
@@ -274,13 +314,14 @@
     const panel = document.createElement("div");
     panel.className = "panel";
     panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-label", "Map preview");
-    panel.hidden = true;
+    panel.setAttribute("aria-label", "Map preview: " + address);
 
     const header = document.createElement("div");
     header.className = "header";
     const title = document.createElement("span");
     title.className = "title";
+    title.textContent = address;
+    title.title = address;
     const copy = document.createElement("button");
     copy.className = "icon-btn";
     copy.type = "button";
@@ -292,6 +333,7 @@
     open.target = "_blank";
     open.rel = "noopener noreferrer";
     open.textContent = "Open in Maps ↗";
+    open.href = mapsUrl(address);
     const close = document.createElement("button");
     close.className = "close";
     close.type = "button";
@@ -310,12 +352,25 @@
     root.append(style, panel);
     document.documentElement.append(host);
 
-    copy.addEventListener("click", () => copyAddress());
-    close.addEventListener("click", closePreview);
-    enableDragging(header, panel);
+    const state = {
+      host,
+      panel,
+      title,
+      copy,
+      open,
+      frame,
+      address,
+      source: null,
+      copyTimer: null,
+      highlightTimer: null,
+    };
 
-    ui = { host, panel, title, copy, open, frame, address: null, source: null, copyTimer: null };
-    return ui;
+    copy.addEventListener("click", () => copyAddress(state));
+    close.addEventListener("click", () => closePanel(state));
+    panel.addEventListener("pointerdown", () => bringToFront(state));
+    enableDragging(header, panel, state);
+
+    return state;
   }
 
   function copyViaTextarea(text) {
@@ -330,51 +385,51 @@
     if (!ok) throw new Error("execCommand copy failed");
   }
 
-  async function copyAddress() {
-    if (!ui || !ui.address) return;
-    const text = ui.address;
+  async function copyAddress(state) {
+    if (!state || !state.address) return;
+    const text = state.address;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(text);
       } else {
         copyViaTextarea(text);
       }
-      showCopied();
+      showCopied(state);
     } catch (_) {
       try {
         copyViaTextarea(text);
-        showCopied();
+        showCopied(state);
       } catch (_) {
-        ui.copy.title = "Could not copy";
+        state.copy.title = "Could not copy";
         window.setTimeout(() => {
-          if (ui) ui.copy.title = "Copy address";
+          if (panels.get(state.address) === state) state.copy.title = "Copy address";
         }, 1500);
       }
     }
   }
 
-  function showCopied() {
-    if (!ui) return;
-    if (ui.copyTimer) clearTimeout(ui.copyTimer);
-    ui.copy.classList.add("copied");
-    ui.copy.innerHTML = CHECK_SVG;
-    ui.copy.title = "Copied!";
-    ui.copy.setAttribute("aria-label", "Address copied");
-    ui.copyTimer = setTimeout(() => {
-      if (!ui) return;
-      ui.copy.classList.remove("copied");
-      ui.copy.innerHTML = COPY_SVG;
-      ui.copy.title = "Copy address";
-      ui.copy.setAttribute("aria-label", "Copy address");
-      ui.copyTimer = null;
+  function showCopied(state) {
+    if (state.copyTimer) clearTimeout(state.copyTimer);
+    state.copy.classList.add("copied");
+    state.copy.innerHTML = CHECK_SVG;
+    state.copy.title = "Copied!";
+    state.copy.setAttribute("aria-label", "Address copied");
+    state.copyTimer = setTimeout(() => {
+      if (panels.get(state.address) !== state) return;
+      state.copy.classList.remove("copied");
+      state.copy.innerHTML = COPY_SVG;
+      state.copy.title = "Copy address";
+      state.copy.setAttribute("aria-label", "Copy address");
+      state.copyTimer = null;
     }, 1500);
   }
 
-  function enableDragging(handle, panel) {
+  function enableDragging(handle, panel, state) {
     let offsetX = 0;
     let offsetY = 0;
     handle.addEventListener("pointerdown", (e) => {
       if (e.target.closest("a, button") || e.button !== 0) return;
+      bringToFront(state);
       const rect = panel.getBoundingClientRect();
       offsetX = e.clientX - rect.left;
       offsetY = e.clientY - rect.top;
@@ -396,84 +451,132 @@
 
   function placePanel(panel, left, top) {
     const margin = 8;
-    const w = panel.offsetWidth;
-    const h = panel.offsetHeight;
+    const w = panel.offsetWidth || 460;
+    const h = panel.offsetHeight || 360;
     const maxLeft = Math.max(margin, window.innerWidth - w - margin);
     const maxTop = Math.max(margin, window.innerHeight - h - margin);
     panel.style.left = Math.min(Math.max(margin, left), maxLeft) + "px";
     panel.style.top = Math.min(Math.max(margin, top), maxTop) + "px";
   }
 
+  function bringToFront(state) {
+    activePanel = state;
+    state.panel.style.zIndex = String(++zCounter);
+  }
+
+  function highlightPanel(state) {
+    bringToFront(state);
+    state.panel.classList.remove("highlight");
+    // Restart the animation even if it was already highlighting.
+    void state.panel.offsetWidth;
+    state.panel.classList.add("highlight");
+    if (state.highlightTimer) clearTimeout(state.highlightTimer);
+    state.highlightTimer = setTimeout(() => {
+      state.panel.classList.remove("highlight");
+      state.highlightTimer = null;
+    }, 900);
+  }
+
+  function syncGlobalListeners() {
+    const need = panels.size > 0;
+    if (need && !globalListenersOn) {
+      document.addEventListener("keydown", onKeyDown, true);
+      document.addEventListener("pointerdown", onOutsidePointerDown, true);
+      globalListenersOn = true;
+    } else if (!need && globalListenersOn) {
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("pointerdown", onOutsidePointerDown, true);
+      globalListenersOn = false;
+    }
+  }
+
+  function cascadeOffset() {
+    // Stagger newly opened panels so they don't land in the exact same spot.
+    const n = openCount % 6;
+    return { x: n * 28, y: n * 28 };
+  }
+
   function togglePreview(address, source) {
-    if (ui && !ui.panel.hidden && ui.address === address && ui.source === source) {
-      closePreview();
-    } else {
-      openPreview(address, source);
+    const existing = panels.get(address);
+
+    if (existing) {
+      if (multiPreview) {
+        existing.source = source;
+        highlightPanel(existing);
+        return;
+      }
+      // Single-preview mode: clicking the open address closes it.
+      closePanel(existing);
+      return;
     }
+
+    if (!multiPreview) {
+      for (const panel of [...panels.values()]) closePanel(panel);
+    }
+
+    openPanel(address, source);
   }
 
-  function openPreview(address, source) {
-    const u = ensureUi();
-    u.address = address;
-    u.source = source;
-    u.title.textContent = address;
-    u.title.title = address;
-    u.open.href = mapsUrl(address);
+  function openPanel(address, source) {
+    const state = createPanel(address);
+    state.source = source;
+    panels.set(address, state);
+    openCount += 1;
+
     try {
-      u.frame.src = previewUrl(address);
-    } catch (err) {
-      // Happens after the extension is reloaded/updated while the tab is open.
-      u.frame.removeAttribute("src");
-      u.title.textContent = "Extension was updated - please reload this page.";
+      state.frame.src = previewUrl(address);
+    } catch (_) {
+      state.frame.removeAttribute("src");
+      state.title.textContent = "Extension was updated - please reload this page.";
     }
 
-    const wasHidden = u.panel.hidden;
-    u.panel.hidden = false;
-    if (wasHidden) {
-      // Anchor under (or above) the button the first time; afterwards keep
-      // wherever the user dragged it.
-      const r = source.getBoundingClientRect();
-      const below = window.innerHeight - r.bottom;
-      const top = below >= u.panel.offsetHeight + 16 ? r.bottom + 8 : r.top - u.panel.offsetHeight - 8;
-      placePanel(u.panel, r.left, top);
-    }
-    document.addEventListener("keydown", onKeyDown, true);
-    document.addEventListener("pointerdown", onOutsidePointerDown, true);
+    const r = source.getBoundingClientRect();
+    const offset = multiPreview ? cascadeOffset() : { x: 0, y: 0 };
+    const panelH = 360;
+    const below = window.innerHeight - r.bottom;
+    const top =
+      below >= panelH + 16
+        ? r.bottom + 8 + offset.y
+        : r.top - panelH - 8 + offset.y;
+    placePanel(state.panel, r.left + offset.x, top);
+    bringToFront(state);
+    syncGlobalListeners();
   }
 
-  function closePreview() {
-    if (!ui) return;
-    ui.panel.hidden = true;
-    ui.frame.removeAttribute("src"); // stop the map and free memory
-    ui.address = null;
-    ui.source = null;
-    if (ui.copyTimer) {
-      clearTimeout(ui.copyTimer);
-      ui.copyTimer = null;
-      ui.copy.classList.remove("copied");
-      ui.copy.innerHTML = COPY_SVG;
-      ui.copy.title = "Copy address";
-      ui.copy.setAttribute("aria-label", "Copy address");
-    }
-    document.removeEventListener("keydown", onKeyDown, true);
-    document.removeEventListener("pointerdown", onOutsidePointerDown, true);
+  function closePanel(state) {
+    if (!state) return;
+    if (panels.get(state.address) === state) panels.delete(state.address);
+    if (activePanel === state) activePanel = null;
+    if (state.copyTimer) clearTimeout(state.copyTimer);
+    if (state.highlightTimer) clearTimeout(state.highlightTimer);
+    state.frame.removeAttribute("src");
+    state.host.remove();
+    syncGlobalListeners();
   }
 
   function onKeyDown(e) {
-    if (e.key === "Escape") closePreview();
+    if (e.key !== "Escape") return;
+    if (activePanel && panels.has(activePanel.address)) {
+      closePanel(activePanel);
+    } else {
+      const last = [...panels.values()].pop();
+      if (last) closePanel(last);
+    }
   }
 
   function onOutsidePointerDown(e) {
-    if (!ui) return;
+    // In multi-preview mode, panels stay until closed explicitly.
+    if (multiPreview) return;
     const path = e.composedPath();
-    if (path.includes(ui.host) || path.some((n) => n.localName === BUTTON_TAG)) return;
-    closePreview();
+    if (path.some((n) => n.localName === HOST_TAG || n.localName === BUTTON_TAG)) return;
+    for (const panel of [...panels.values()]) closePanel(panel);
   }
 
   // ---- go -----------------------------------------------------------------
 
   function start() {
     if (!document.body) return;
+    loadSettings();
     scan(document.body);
     observer.observe(document.body, { childList: true, subtree: true });
   }
