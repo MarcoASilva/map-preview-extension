@@ -21,14 +21,23 @@
 
   const BUTTON_TAG = "mp-address-button";
   const HOST_TAG = "mp-preview-host";
+  const MENU_TAG = "mp-context-menu";
+  const DIALOG_TAG = "mp-group-dialog";
   const DONE_ATTR = "data-mp-done";
+  const LONG_PRESS_MS = 500;
+  const MOVE_TOLERANCE = 8;
+
+  const groupsApi =
+    window.MapPreviewGroups && window.MapPreviewGroups.createDefaultApi
+      ? window.MapPreviewGroups.createDefaultApi()
+      : null;
 
   // Text under these elements is never scanned.
   const SKIP_SELECTOR = [
     "script", "style", "noscript", "template", "textarea", "input", "select",
     "option", "button", "summary", "svg", "canvas", "iframe", "code", "title",
     '[contenteditable=""]', '[contenteditable="true"]', '[role="button"]',
-    `[${DONE_ATTR}]`, BUTTON_TAG, HOST_TAG,
+    `[${DONE_ATTR}]`, BUTTON_TAG, HOST_TAG, MENU_TAG, DIALOG_TAG,
   ].join(",");
 
   const PIN_SVG =
@@ -65,18 +74,62 @@
     style.textContent = BUTTON_CSS;
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.title = "Preview on map: " + address;
+    btn.title = "Preview on map: " + address + " (press and hold for group options)";
     btn.setAttribute("aria-label", "Preview on map: " + address);
     btn.innerHTML = PIN_SVG;
-    // Listen on the host: clicks (and Enter/Space on the inner <button>)
-    // bubble out of the shadow root and are retargeted to it.
+
+    let suppressClick = false;
+    let pressTimer = null;
+    let startX = 0;
+    let startY = 0;
+
+    function clearPress() {
+      if (pressTimer !== null) {
+        clearTimeout(pressTimer);
+        pressTimer = null;
+      }
+    }
+
+    host.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      suppressClick = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      clearPress();
+      pressTimer = setTimeout(() => {
+        pressTimer = null;
+        suppressClick = true;
+        showPinContextMenu(address, host);
+      }, LONG_PRESS_MS);
+    });
+    host.addEventListener("pointermove", (e) => {
+      if (pressTimer === null) return;
+      if (
+        Math.abs(e.clientX - startX) > MOVE_TOLERANCE ||
+        Math.abs(e.clientY - startY) > MOVE_TOLERANCE
+      ) {
+        clearPress();
+      }
+    });
+    host.addEventListener("pointerup", (e) => {
+      e.stopPropagation();
+      clearPress();
+    });
+    host.addEventListener("pointercancel", (e) => {
+      e.stopPropagation();
+      clearPress();
+    });
     host.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (suppressClick) {
+        suppressClick = false;
+        return;
+      }
       togglePreview(address, host);
     });
-    // Keep the host page from reacting (e.g. closing a menu, starting a drag).
-    for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "dblclick"]) {
+    for (const type of ["mousedown", "mouseup", "dblclick"]) {
       host.addEventListener(type, (e) => e.stopPropagation());
     }
     root.append(style, btn);
@@ -189,6 +242,230 @@
     if (pending.size) schedule();
   });
 
+  // ---- pin context menu + add-to-group dialog ----------------------------
+
+  let menuHost = null;
+  let dialogHost = null;
+
+  const MENU_CSS = `
+    :host { all: initial; }
+    .menu {
+      position: fixed; z-index: 2147483647;
+      min-width: 180px;
+      background: #fff; color: #202124;
+      border: 1px solid rgba(0,0,0,.15); border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,.25);
+      font: 13px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      padding: 4px; overflow: hidden;
+    }
+    button {
+      all: unset; box-sizing: border-box; display: block; width: 100%;
+      padding: 8px 10px; border-radius: 6px; cursor: pointer;
+    }
+    button:hover, button:focus-visible { background: #e8f0fe; color: #174ea6; }
+    @media (prefers-color-scheme: dark) {
+      .menu { background: #292a2d; color: #e8eaed; border-color: rgba(255,255,255,.15); }
+      button:hover, button:focus-visible { background: #3c4043; color: #8ab4f8; }
+    }
+  `;
+
+  const DIALOG_CSS = `
+    :host { all: initial; }
+    .backdrop {
+      position: fixed; inset: 0; z-index: 2147483647;
+      background: rgba(0,0,0,.35);
+      display: flex; align-items: center; justify-content: center;
+      padding: 16px;
+      font: 13px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      color: #202124;
+    }
+    .card {
+      width: min(360px, 100%);
+      background: #fff; border-radius: 12px;
+      box-shadow: 0 12px 40px rgba(0,0,0,.35);
+      padding: 16px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    label { display: flex; flex-direction: column; gap: 4px; font-weight: 500; }
+    input, select {
+      font: inherit; padding: 8px 10px; border-radius: 8px;
+      border: 1px solid #dadce0; background: #fff; color: inherit;
+    }
+    input:focus, select:focus { outline: 2px solid #1a73e8; outline-offset: 1px; }
+    .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+    .actions button {
+      font: inherit; border-radius: 8px; padding: 8px 12px; cursor: pointer;
+      border: 1px solid #dadce0; background: #fff;
+    }
+    .actions .primary {
+      background: #1a73e8; color: #fff; border-color: #1a73e8;
+    }
+    .actions .primary:hover { background: #1558b0; }
+    .hint { color: #5f6368; font-weight: 400; font-size: 12px; }
+    .new-name[hidden] { display: none; }
+    @media (prefers-color-scheme: dark) {
+      .card { background: #292a2d; color: #e8eaed; }
+      input, select, .actions button { background: #202124; border-color: #3c4043; color: #e8eaed; }
+      .actions .primary { background: #8ab4f8; color: #202124; border-color: #8ab4f8; }
+      .hint { color: #9aa0a6; }
+    }
+  `;
+
+  function closePinContextMenu() {
+    if (menuHost) {
+      menuHost.remove();
+      menuHost = null;
+    }
+    document.removeEventListener("pointerdown", onMenuOutside, true);
+    document.removeEventListener("keydown", onMenuKey, true);
+  }
+
+  function onMenuOutside(e) {
+    if (!menuHost) return;
+    if (e.composedPath().includes(menuHost)) return;
+    closePinContextMenu();
+  }
+
+  function onMenuKey(e) {
+    if (e.key === "Escape") closePinContextMenu();
+  }
+
+  function showPinContextMenu(address, anchor) {
+    closePinContextMenu();
+    const host = document.createElement(MENU_TAG);
+    const root = host.attachShadow({ mode: "closed" });
+    const style = document.createElement("style");
+    style.textContent = MENU_CSS;
+    const menu = document.createElement("div");
+    menu.className = "menu";
+    menu.setAttribute("role", "menu");
+    const item = document.createElement("button");
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.textContent = "Add to group preview";
+    item.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closePinContextMenu();
+      openAddToGroupDialog(address);
+    });
+    menu.append(item);
+    root.append(style, menu);
+    document.documentElement.append(host);
+    menuHost = host;
+
+    const r = anchor.getBoundingClientRect();
+    const top = Math.min(r.bottom + 6, window.innerHeight - 48);
+    const left = Math.min(r.left, window.innerWidth - 200);
+    menu.style.top = Math.max(8, top) + "px";
+    menu.style.left = Math.max(8, left) + "px";
+
+    document.addEventListener("pointerdown", onMenuOutside, true);
+    document.addEventListener("keydown", onMenuKey, true);
+    item.focus();
+  }
+
+  function closeAddToGroupDialog() {
+    if (dialogHost) {
+      dialogHost.remove();
+      dialogHost = null;
+    }
+  }
+
+  async function openAddToGroupDialog(address) {
+    if (!groupsApi) {
+      window.alert("Group previews are unavailable in this context.");
+      return;
+    }
+    closeAddToGroupDialog();
+
+    const groups = await groupsApi.listGroups();
+    const defaultName = await groupsApi.peekNextGroupName();
+
+    const host = document.createElement(DIALOG_TAG);
+    const root = host.attachShadow({ mode: "closed" });
+    const style = document.createElement("style");
+    style.textContent = DIALOG_CSS;
+    const backdrop = document.createElement("div");
+    backdrop.className = "backdrop";
+    backdrop.innerHTML =
+      '<div class="card" role="dialog" aria-modal="true" aria-label="Add to group preview">' +
+      "<h2>Add to group preview</h2>" +
+      '<label>Label<span class="hint">Shown on the group map</span>' +
+      '<input id="label" type="text" /></label>' +
+      "<label>Group" +
+      '<select id="group"></select></label>' +
+      '<label class="new-name" id="newNameWrap" hidden>New group name' +
+      '<input id="newName" type="text" /></label>' +
+      '<div class="actions">' +
+      '<button type="button" id="cancel">Cancel</button>' +
+      '<button type="button" class="primary" id="save">Add</button>' +
+      "</div></div>";
+    root.append(style, backdrop);
+    document.documentElement.append(host);
+    dialogHost = host;
+
+    const card = backdrop.querySelector(".card");
+    const labelEl = card.querySelector("#label");
+    const groupEl = card.querySelector("#group");
+    const newWrap = card.querySelector("#newNameWrap");
+    const newNameEl = card.querySelector("#newName");
+    const cancelBtn = card.querySelector("#cancel");
+    const saveBtn = card.querySelector("#save");
+
+    labelEl.value = address;
+    const createOpt = document.createElement("option");
+    createOpt.value = "__new__";
+    createOpt.textContent = "Create new group…";
+    groupEl.append(createOpt);
+    for (const g of groups) {
+      const opt = document.createElement("option");
+      opt.value = g.id;
+      opt.textContent = g.name + " (" + g.places.length + ")";
+      groupEl.append(opt);
+    }
+    if (groups.length) groupEl.value = groups[0].id;
+    else {
+      groupEl.value = "__new__";
+      newWrap.hidden = false;
+      newNameEl.value = defaultName;
+    }
+
+    function syncNewName() {
+      const isNew = groupEl.value === "__new__";
+      newWrap.hidden = !isNew;
+      if (isNew && !newNameEl.value) newNameEl.value = defaultName;
+    }
+    groupEl.addEventListener("change", syncNewName);
+
+    cancelBtn.addEventListener("click", closeAddToGroupDialog);
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) closeAddToGroupDialog();
+    });
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeAddToGroupDialog();
+    });
+
+    saveBtn.addEventListener("click", async () => {
+      saveBtn.disabled = true;
+      try {
+        let groupId = groupEl.value;
+        if (groupId === "__new__") {
+          const created = await groupsApi.createGroup(newNameEl.value);
+          groupId = created.id;
+        }
+        await groupsApi.addPlace(groupId, address, labelEl.value);
+        closeAddToGroupDialog();
+      } catch (err) {
+        saveBtn.disabled = false;
+        window.alert((err && err.message) || "Could not save.");
+      }
+    });
+
+    labelEl.focus();
+    labelEl.select();
+  }
+
   // ---- preview panels -----------------------------------------------------
 
   const PANEL_CSS = `
@@ -220,6 +497,10 @@
       cursor: move; user-select: none; touch-action: none;
     }
     .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+    .badge {
+      flex-shrink: 0; font-size: 11px; font-weight: 500; color: #5f6368;
+      background: #e8eaed; border-radius: 999px; padding: 2px 8px; white-space: nowrap;
+    }
     .icon-btn {
       all: unset; box-sizing: border-box; flex-shrink: 0;
       width: 26px; height: 26px; border-radius: 50%;
@@ -251,6 +532,7 @@
         50% { box-shadow: 0 0 0 7px rgba(138,180,248,.45), 0 8px 30px rgba(0,0,0,.55); }
       }
       .header { background: #292a2d; border-bottom-color: #3c4043; }
+      .badge { background: #3c4043; color: #9aa0a6; }
       .open { color: #8ab4f8; } .open:hover { background: #3c4043; }
       .icon-btn { color: #9aa0a6; } .icon-btn:hover { background: #3c4043; color: #e8eaed; }
       .icon-btn.copied { color: #81c995; }
@@ -266,7 +548,7 @@
     '<path fill="currentColor" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
 
   const STORAGE_KEY = "multiPreview";
-  /** @type {Map<string, object>} address -> panel state */
+  /** @type {Map<string, object>} panel key -> panel state */
   const panels = new Map();
   let multiPreview = false;
   let activePanel = null;
@@ -283,6 +565,21 @@
     return chrome.runtime.getURL("preview/preview.html") + "?" + params;
   }
 
+  function groupPreviewUrl(groupId) {
+    // embedded=1 hides the inner page toolbar so we don't double the header
+    // (outer panel already has title / Leaflet badge / Open in Google Maps / close).
+    return (
+      chrome.runtime.getURL("group/group.html") +
+      "?id=" +
+      encodeURIComponent(groupId) +
+      "&embedded=1"
+    );
+  }
+
+  function groupPanelKey(groupId) {
+    return "group:" + groupId;
+  }
+
   function loadSettings() {
     try {
       chrome.storage.sync.get({ [STORAGE_KEY]: false }, (result) => {
@@ -294,7 +591,7 @@
         multiPreview = !!changes[STORAGE_KEY].newValue;
         // Turning multi off: collapse to a single preview (keep the active one).
         if (!multiPreview && panels.size > 1) {
-          const keep = activePanel && panels.get(activePanel.address);
+          const keep = activePanel && panels.get(activePanel.key);
           for (const panel of [...panels.values()]) {
             if (panel !== keep) closePanel(panel);
           }
@@ -359,7 +656,9 @@
       copy,
       open,
       frame,
+      key: address,
       address,
+      kind: "address",
       source: null,
       copyTimer: null,
       highlightTimer: null,
@@ -370,6 +669,76 @@
     panel.addEventListener("pointerdown", () => bringToFront(state));
     enableDragging(header, panel, state);
 
+    return state;
+  }
+
+  function createGroupPanel(group) {
+    const key = groupPanelKey(group.id);
+    const host = document.createElement(HOST_TAG);
+    const root = host.attachShadow({ mode: "closed" });
+    const style = document.createElement("style");
+    style.textContent = PANEL_CSS;
+
+    const panel = document.createElement("div");
+    panel.className = "panel";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-label", "Group preview: " + group.name);
+    panel.style.width = "min(520px, calc(100vw - 16px))";
+    panel.style.height = "min(420px, calc(100vh - 16px))";
+
+    const header = document.createElement("div");
+    header.className = "header";
+    const title = document.createElement("span");
+    title.className = "title";
+    title.textContent = group.name;
+    title.title = group.name;
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = "with Leaflet";
+    badge.title = "Map rendered with Leaflet and OpenStreetMap";
+    const open = document.createElement("a");
+    open.className = "open";
+    open.target = "_blank";
+    open.rel = "noopener noreferrer";
+    open.textContent = "Open in Google Maps ↗";
+    open.href = groupsApi
+      ? groupsApi.googleMapsGroupUrl(group.places)
+      : "https://www.google.com/maps";
+    const close = document.createElement("button");
+    close.className = "close";
+    close.type = "button";
+    close.title = "Close (Esc)";
+    close.setAttribute("aria-label", "Close group preview");
+    close.textContent = "×";
+    header.append(title, badge, open, close);
+
+    const frame = document.createElement("iframe");
+    frame.title = "Group map preview";
+    frame.allow = "fullscreen";
+    frame.setAttribute("allowfullscreen", "");
+
+    panel.append(header, frame);
+    root.append(style, panel);
+    document.documentElement.append(host);
+
+    const state = {
+      host,
+      panel,
+      title,
+      open,
+      frame,
+      key,
+      address: key,
+      kind: "group",
+      groupId: group.id,
+      source: null,
+      copyTimer: null,
+      highlightTimer: null,
+    };
+
+    close.addEventListener("click", () => closePanel(state));
+    panel.addEventListener("pointerdown", () => bringToFront(state));
+    enableDragging(header, panel, state);
     return state;
   }
 
@@ -402,7 +771,7 @@
       } catch (_) {
         state.copy.title = "Could not copy";
         window.setTimeout(() => {
-          if (panels.get(state.address) === state) state.copy.title = "Copy address";
+          if (panels.get(state.key) === state) state.copy.title = "Copy address";
         }, 1500);
       }
     }
@@ -415,7 +784,7 @@
     state.copy.title = "Copied!";
     state.copy.setAttribute("aria-label", "Address copied");
     state.copyTimer = setTimeout(() => {
-      if (panels.get(state.address) !== state) return;
+      if (panels.get(state.key) !== state) return;
       state.copy.classList.remove("copied");
       state.copy.innerHTML = COPY_SVG;
       state.copy.title = "Copy address";
@@ -520,7 +889,7 @@
   function openPanel(address, source) {
     const state = createPanel(address);
     state.source = source;
-    panels.set(address, state);
+    panels.set(state.key, state);
     openCount += 1;
 
     try {
@@ -530,22 +899,63 @@
       state.title.textContent = "Extension was updated - please reload this page.";
     }
 
-    const r = source.getBoundingClientRect();
-    const offset = multiPreview ? cascadeOffset() : { x: 0, y: 0 };
-    const panelH = 360;
-    const below = window.innerHeight - r.bottom;
-    const top =
-      below >= panelH + 16
-        ? r.bottom + 8 + offset.y
-        : r.top - panelH - 8 + offset.y;
-    placePanel(state.panel, r.left + offset.x, top);
+    positionNewPanel(state, source, 360);
     bringToFront(state);
     syncGlobalListeners();
   }
 
+  function positionNewPanel(state, source, panelH) {
+    const offset = multiPreview || state.kind === "group" ? cascadeOffset() : { x: 0, y: 0 };
+    let left = 24 + offset.x;
+    let top = 24 + offset.y;
+    if (source && source.getBoundingClientRect) {
+      const r = source.getBoundingClientRect();
+      const below = window.innerHeight - r.bottom;
+      top =
+        below >= panelH + 16
+          ? r.bottom + 8 + offset.y
+          : r.top - panelH - 8 + offset.y;
+      left = r.left + offset.x;
+    }
+    placePanel(state.panel, left, top);
+  }
+
+  async function openGroupPreview(groupId, source) {
+    if (!groupsApi) return { ok: false, error: "unavailable" };
+    const key = groupPanelKey(groupId);
+    const existing = panels.get(key);
+    if (existing) {
+      highlightPanel(existing);
+      return { ok: true, highlighted: true };
+    }
+
+    const group = await groupsApi.getGroup(groupId);
+    if (!group) return { ok: false, error: "not_found" };
+
+    if (!multiPreview) {
+      for (const panel of [...panels.values()]) closePanel(panel);
+    }
+
+    const state = createGroupPanel(group);
+    panels.set(state.key, state);
+    openCount += 1;
+
+    try {
+      state.frame.src = groupPreviewUrl(groupId);
+    } catch (_) {
+      state.frame.removeAttribute("src");
+      state.title.textContent = "Extension was updated - please reload this page.";
+    }
+
+    positionNewPanel(state, source || null, 420);
+    bringToFront(state);
+    syncGlobalListeners();
+    return { ok: true };
+  }
+
   function closePanel(state) {
     if (!state) return;
-    if (panels.get(state.address) === state) panels.delete(state.address);
+    if (panels.get(state.key) === state) panels.delete(state.key);
     if (activePanel === state) activePanel = null;
     if (state.copyTimer) clearTimeout(state.copyTimer);
     if (state.highlightTimer) clearTimeout(state.highlightTimer);
@@ -556,7 +966,15 @@
 
   function onKeyDown(e) {
     if (e.key !== "Escape") return;
-    if (activePanel && panels.has(activePanel.address)) {
+    if (dialogHost) {
+      closeAddToGroupDialog();
+      return;
+    }
+    if (menuHost) {
+      closePinContextMenu();
+      return;
+    }
+    if (activePanel && panels.has(activePanel.key)) {
       closePanel(activePanel);
     } else {
       const last = [...panels.values()].pop();
@@ -568,8 +986,30 @@
     // In multi-preview mode, panels stay until closed explicitly.
     if (multiPreview) return;
     const path = e.composedPath();
-    if (path.some((n) => n.localName === HOST_TAG || n.localName === BUTTON_TAG)) return;
+    if (
+      path.some(
+        (n) =>
+          n.localName === HOST_TAG ||
+          n.localName === BUTTON_TAG ||
+          n.localName === MENU_TAG ||
+          n.localName === DIALOG_TAG
+      )
+    ) {
+      return;
+    }
     for (const panel of [...panels.values()]) closePanel(panel);
+  }
+
+  try {
+    chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+      if (!message || message.type !== "mp-open-group") return;
+      openGroupPreview(message.groupId)
+        .then((result) => sendResponse(result))
+        .catch((err) => sendResponse({ ok: false, error: String(err && err.message || err) }));
+      return true;
+    });
+  } catch (_) {
+    /* harness without messaging */
   }
 
   // ---- go -----------------------------------------------------------------

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Address Map Preview",
-  "version": "0.1.0",
-  "description": "Adds a pin button next to addresses on web pages that opens an interactive Google Maps preview, right on the page.",
+  "version": "0.2.0",
+  "description": "Adds a pin button next to addresses on web pages that opens an interactive map preview, including multi-address group maps.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -19,11 +19,15 @@
       "128": "icons/icon128.png"
     }
   },
-  "permissions": ["clipboardWrite", "storage"],
+  "permissions": ["clipboardWrite", "storage", "activeTab"],
+  "host_permissions": [
+    "https://nominatim.openstreetmap.org/*",
+    "https://*.tile.openstreetmap.org/*"
+  ],
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["src/detector.js", "src/content.js"],
+      "js": ["src/detector.js", "src/groups.js", "src/content.js"],
       "run_at": "document_idle"
     },
     {
@@ -42,7 +46,18 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["preview/preview.html", "preview/preview.js", "preview/preview.css"],
+      "resources": [
+        "preview/preview.html",
+        "preview/preview.js",
+        "preview/preview.css",
+        "group/group.html",
+        "group/group.js",
+        "group/group.css",
+        "group/group-map.js",
+        "src/groups.js",
+        "src/geocode.js",
+        "vendor/leaflet/*"
+      ],
       "matches": ["http://*/*", "https://*/*"]
     }
   ]

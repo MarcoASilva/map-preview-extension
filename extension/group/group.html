@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Group preview</title>
+    <link rel="stylesheet" href="../vendor/leaflet/leaflet.css" />
+    <link rel="stylesheet" href="group.css" />
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="toolbar">
+        <span class="title" id="title">Group preview</span>
+        <span class="badge" title="Map rendered with Leaflet and OpenStreetMap">with Leaflet</span>
+        <a class="open" id="openMaps" target="_blank" rel="noopener noreferrer">Open in Google Maps ↗</a>
+      </div>
+      <div style="position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column">
+        <div id="status">Loading…</div>
+        <div id="map"></div>
+        <div id="misses" hidden></div>
+      </div>
+    </div>
+    <script src="../vendor/leaflet/leaflet.js"></script>
+    <script src="../src/groups.js"></script>
+    <script src="../src/geocode.js"></script>
+    <script src="group-map.js"></script>
+    <script src="group.js"></script>
+  </body>
+</html>

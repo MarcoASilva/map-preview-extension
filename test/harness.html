@@ -2,7 +2,7 @@
 <!--
   Dev harness: runs the real content script on a normal page, without having
   to install the extension. It stubs chrome.runtime.getURL so the preview
-  iframe points at extension/preview/preview.html served over HTTP.
+  iframe points at extension pages served over HTTP.
 
     python3 -m http.server 8765      (from the repo root)
     open http://localhost:8765/test/harness.html
@@ -34,24 +34,44 @@
         Multiple previews (harness)
       </label>
     </p>
+    <p class="hint" style="color:#555;font:12px/1.4 system-ui,sans-serif">
+      Press and hold an address pin to add it to a group preview.
+    </p>
     <script>
-      const store = { multiPreview: false };
+      const syncStore = { multiPreview: false };
+      const localStore = { groupSeq: 1, groups: [], geocodeCache: {} };
       const listeners = [];
+      function notify(changes, area) {
+        listeners.forEach((fn) => fn(changes, area));
+      }
       window.chrome = {
         runtime: {
           getURL: (p) => "/extension/" + p,
           lastError: null,
+          onMessage: { addListener() {} },
         },
         storage: {
           sync: {
-            get(defaults, cb) { cb({ ...defaults, ...store }); },
+            get(defaults, cb) { cb(Object.assign({}, defaults, syncStore)); },
             set(values, cb) {
               const changes = {};
               for (const [k, v] of Object.entries(values)) {
-                changes[k] = { oldValue: store[k], newValue: v };
-                store[k] = v;
+                changes[k] = { oldValue: syncStore[k], newValue: v };
+                syncStore[k] = v;
               }
-              listeners.forEach((fn) => fn(changes, "sync"));
+              notify(changes, "sync");
+              if (cb) cb();
+            },
+          },
+          local: {
+            get(defaults, cb) { cb(Object.assign({}, defaults, localStore)); },
+            set(values, cb) {
+              const changes = {};
+              for (const [k, v] of Object.entries(values)) {
+                changes[k] = { oldValue: localStore[k], newValue: v };
+                localStore[k] = v;
+              }
+              notify(changes, "local");
               if (cb) cb();
             },
           },
@@ -65,6 +85,7 @@
       });
     </script>
     <script src="../extension/src/detector.js"></script>
+    <script src="../extension/src/groups.js"></script>
     <script src="../extension/src/content.js"></script>
   </body>
 </html>

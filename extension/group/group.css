@@ -1,0 +1,129 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #e5e3df;
+  font: 13px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #202124;
+}
+
+body.embedded .toolbar {
+  display: none;
+}
+
+.wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #f1f3f4;
+  border-bottom: 1px solid #dadce0;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: #5f6368;
+  background: #e8eaed;
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.open {
+  color: #1a73e8;
+  text-decoration: none;
+  white-space: nowrap;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+.open:hover {
+  background: #e8f0fe;
+}
+
+#map {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+#status {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 500;
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: 8px;
+  padding: 10px 14px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+  pointer-events: none;
+}
+
+#status[hidden] {
+  display: none;
+}
+
+#misses {
+  padding: 6px 12px;
+  background: #fff8e1;
+  border-top: 1px solid #f0e0a0;
+  color: #5f4b00;
+  font-size: 12px;
+}
+
+#misses[hidden] {
+  display: none;
+}
+
+.leaflet-tooltip.leaflet-tooltip-top {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+@media (prefers-color-scheme: dark) {
+  body {
+    background: #202124;
+    color: #e8eaed;
+  }
+  .toolbar {
+    background: #292a2d;
+    border-bottom-color: #3c4043;
+  }
+  .badge {
+    background: #3c4043;
+    color: #9aa0a6;
+  }
+  .open {
+    color: #8ab4f8;
+  }
+  .open:hover {
+    background: #3c4043;
+  }
+  #status {
+    background: rgba(41, 42, 45, 0.94);
+    color: #e8eaed;
+  }
+  #misses {
+    background: #3c2f00;
+    border-top-color: #5c4a00;
+    color: #fde293;
+  }
+}
