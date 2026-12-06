@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Address Map Preview",
+  "version": "0.1.0",
+  "description": "Adds a pin button next to addresses on web pages that opens an interactive Google Maps preview, right on the page.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["src/detector.js", "src/content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["preview/preview.html", "preview/preview.js", "preview/preview.css"],
+      "matches": ["http://*/*", "https://*/*"]
+    }
+  ]
+}

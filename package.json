@@ -1,0 +1,10 @@
+{
+  "name": "map-preview-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chrome extension that adds a map-preview button next to addresses found on a page.",
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "icons": "node scripts/make-icons.js"
+  }
+}

@@ -1,0 +1,37 @@
+<!doctype html>
+<!--
+  Dev harness: runs the real content script on a normal page, without having
+  to install the extension. It stubs chrome.runtime.getURL so the preview
+  iframe points at extension/preview/preview.html served over HTTP.
+
+    python3 -m http.server 8765      (from the repo root)
+    open http://localhost:8765/test/harness.html
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Address Map Preview - harness</title>
+    <style>
+      body { font: 16px/1.5 Georgia, serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+      address { font-style: normal; background: #fffbe6; padding: .5rem; margin: 1rem 0; }
+      a { color: #b00; }
+    </style>
+  </head>
+  <body>
+    <h1>Contact &amp; locations</h1>
+    <p>Our head office is at 1600 Pennsylvania Avenue NW, Washington, DC 20500. Come say hi!</p>
+    <p>Lisbon showroom: Rua Augusta 123, 1100-053 Lisboa (open weekdays).</p>
+    <p>Berlin: Hauptstraße 12, 10115 Berlin &mdash; Paris: 10 Rue de Rivoli, 75001 Paris.</p>
+    <p>Inside a link: <a href="#">221B Baker Street, London NW1 6XE</a> should get its button after the link.</p>
+    <address>Torre de Belém<br />Av. Brasília<br />1400-038 Lisboa</address>
+    <p>Not addresses: we sold 1500 units in 2024, call 555-1234, version 3.2.</p>
+    <div id="dynamic"></div>
+    <button onclick="document.getElementById('dynamic').insertAdjacentHTML('beforeend','<p>Added later: 350 Fifth Ave, New York, NY 10118</p>')">Add dynamic content</button>
+
+    <script>
+      window.chrome = { runtime: { getURL: (p) => "/extension/" + p } };
+    </script>
+    <script src="../extension/src/detector.js"></script>
+    <script src="../extension/src/content.js"></script>
+  </body>
+</html>
