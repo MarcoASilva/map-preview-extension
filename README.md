@@ -50,3 +50,4 @@ To support another format, add a pattern in `extension/src/detector.js` and a ca
 - An address split across several elements (e.g. street in one `<span>`, city in another) is not detected unless it is inside `<address>`.
 - Text in iframes, shadow DOM of other components, and editable fields is not scanned.
 - The map uses Google's keyless embed (`output=embed`). It is not an official, supported API; if Google changes it, only `extension/preview/preview.js` needs updating.
+- The embed's top-left place card is hidden by `src/embed-hide.js` (Google's `embed-place-card-element`). That relies on Google's current markup; if they rename the element, the card may reappear until the script is updated.
