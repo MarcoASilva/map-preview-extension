@@ -35,6 +35,37 @@
     "pointer-events:none!important;" +
     "}";
 
+  // Fallback if the MAIN-world Map hook misses: rewrite plain wheel events
+  // into Ctrl+wheel, which the embed already treats as zoom.
+  const syntheticWheels = new WeakSet();
+  document.addEventListener(
+    "wheel",
+    (e) => {
+      if (syntheticWheels.has(e) || e.ctrlKey || e.metaKey) return;
+      // Ignore mostly-horizontal pans (trackpad swipe).
+      if (Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const fake = new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        deltaX: e.deltaX,
+        deltaY: e.deltaY,
+        deltaZ: e.deltaZ,
+        deltaMode: e.deltaMode,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        screenX: e.screenX,
+        screenY: e.screenY,
+        ctrlKey: true,
+      });
+      syntheticWheels.add(fake);
+      (e.target || document).dispatchEvent(fake);
+    },
+    { capture: true, passive: false }
+  );
+
   function injectCss() {
     if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement("style");

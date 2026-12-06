@@ -51,3 +51,4 @@ To support another format, add a pattern in `extension/src/detector.js` and a ca
 - Text in iframes, shadow DOM of other components, and editable fields is not scanned.
 - The map uses Google's keyless embed (`output=embed`). It is not an official, supported API; if Google changes it, only `extension/preview/preview.js` needs updating.
 - The embed's top-left place card is hidden by `src/embed-hide.js` (Google's `embed-place-card-element`). That relies on Google's current markup; if they rename the element, the card may reappear until the script is updated.
+- Scroll-to-zoom without Ctrl/Cmd is enabled by `src/embed-main.js` (sets `gestureHandling: "greedy"` on the embed map). If Google changes how the embed constructs its `Map`, plain scrolling may fall back to requiring Ctrl/Cmd again (a wheel-event rewrite in `embed-hide.js` covers most cases).

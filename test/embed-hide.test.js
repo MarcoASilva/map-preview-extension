@@ -64,6 +64,11 @@ function runInEnv({ ancestorOrigins, withCard = true }) {
     document,
     Node: { ELEMENT_NODE: 1 },
     MutationObserver,
+    WeakSet,
+    WheelEvent: class WheelEvent {},
+    setTimeout,
+    clearInterval: clearInterval,
+    setInterval,
   };
 
   vm.runInNewContext(SRC, context, { timeout: 1000 });
